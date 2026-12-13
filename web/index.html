@@ -1,0 +1,416 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChronoKey Protocol — time-window key demo</title>
+<meta name="description" content="In-browser simulation of ChronoKey time-window keys: hash-chain reveal, clock skew, early attack, escrow leak. Research toy.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='none' stroke='%23143e32' stroke-width='3'/%3E%3Cpath d='M16 8v8l6 4' fill='none' stroke='%23c2410c' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+:root{
+  --paper:#f7f3ea; --surface:#fffdf6; --ink:#1c2420; --muted:#5c665f;
+  --forest:#143e32; --lime:#c6ee63; --amber:#b45309; --rust:#c2410c;
+  --teal:#0f766e; --line:#ddd3bd; --bad:#b91c1c; --good:#166534;
+  --radius:14px;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--paper);color:var(--ink);
+  font:16px/1.55 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:1060px;margin:0 auto;padding:28px 20px 64px}
+h1{font-family:Georgia,"Times New Roman",serif;font-size:clamp(2rem,5vw,3.2rem);
+  line-height:1.05;margin:.35em 0 .25em;letter-spacing:-.02em}
+h2{font-size:1.05rem;text-transform:uppercase;letter-spacing:.09em;margin:0 0 12px}
+p{max-width:72ch}
+.eyebrow{text-transform:uppercase;letter-spacing:.14em;font-size:.78rem;font-weight:700;color:var(--rust)}
+.banner{border:2px solid var(--rust);background:#fff7ed;border-radius:var(--radius);
+  padding:12px 16px;font-weight:600}
+.banner small{display:block;font-weight:400;color:var(--muted)}
+#loading{position:fixed;inset:0;background:var(--paper);display:grid;place-items:center;z-index:10}
+#loading[hidden]{display:none}
+.spinner{width:44px;height:44px;border-radius:50%;border:5px solid var(--line);
+  border-top-color:var(--forest);animation:spin .9s linear infinite;margin:0 auto 14px}
+@keyframes spin{to{transform:rotate(360deg)}}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);
+  padding:20px;margin:20px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:20px}
+.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:18px;align-items:end}
+label{font-weight:650;display:block;margin-bottom:6px}
+label output{font-variant-numeric:tabular-nums;color:var(--forest)}
+input[type=range]{width:100%;accent-color:var(--forest);min-height:32px}
+select,button{font:inherit;border-radius:10px;padding:10px 14px}
+select{width:100%;background:#fff;border:1px solid var(--muted)}
+button{border:1px solid var(--forest);background:var(--forest);color:#fff;cursor:pointer;font-weight:700}
+button.secondary{background:#fff;color:var(--forest)}
+button.attack{background:var(--rust);border-color:var(--rust);width:100%}
+button:hover{filter:brightness(1.08)}
+:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
+.toggle{display:flex;gap:10px;align-items:flex-start;font-weight:650;cursor:pointer}
+.toggle input{width:22px;height:22px;accent-color:var(--bad);flex:none;margin-top:2px}
+.toggle small{display:block;font-weight:400;color:var(--muted)}
+/* timeline */
+.timeline{position:relative;margin-top:34px}
+.track{display:grid;grid-template-columns:repeat(8,1fr);gap:6px}
+.win{border:1.5px solid var(--line);border-radius:10px;padding:10px 6px;text-align:center;
+  background:#efe9da;color:var(--muted);transition:background .35s,color .35s,border-color .35s,transform .35s}
+.win b{display:block;font-size:1.05rem}
+.win span{font-size:.72rem;display:block;line-height:1.3}
+.win .state{font-weight:800;text-transform:uppercase;letter-spacing:.05em}
+.win.open{background:var(--forest);border-color:var(--forest);color:#fff;transform:translateY(-6px)}
+.win.open .state{color:var(--lime)}
+.win.closed{background:#e7e0cd;color:#6b6250}
+.win.target{box-shadow:0 0 0 3px var(--amber)}
+.win.leaked{background:#fee2e2;border-color:var(--bad);color:var(--bad)}
+.now{position:absolute;top:-26px;transform:translateX(-50%);font-size:.78rem;font-weight:800;
+  color:var(--rust);white-space:nowrap;transition:left .2s linear}
+.now::after{content:"";display:block;width:2px;height:18px;background:var(--rust);margin:1px auto 0}
+.legend{color:var(--muted);font-size:.9rem}
+/* hash chain */
+.chain{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch}
+.key{flex:1 1 92px;border:1.5px solid var(--line);border-radius:10px;padding:9px 8px;
+  text-align:center;background:#efe9da;color:var(--muted);transition:background .35s,color .35s}
+.key b{display:block;font-size:1rem}
+.key code{font-size:.68rem;word-break:break-all;display:block;margin-top:3px}
+.key .tag{font-size:.68rem;font-weight:800;text-transform:uppercase;letter-spacing:.05em;display:block}
+.key.commit{background:#fff;border-color:var(--forest);color:var(--forest)}
+.key.revealed{background:var(--lime);border-color:var(--forest);color:var(--forest)}
+.key.current{background:var(--forest);border-color:var(--forest);color:#fff}
+.key.current code{color:var(--lime)}
+.key.leaked{background:#fee2e2;border-color:var(--bad);color:var(--bad)}
+.arrow{align-self:center;color:var(--muted);font-size:.8rem;flex:none}
+.verify{font-variant-numeric:tabular-nums;background:#f1ead9;border-radius:10px;padding:10px 14px}
+/* counters + status */
+.counters{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.counter{border:1px solid var(--line);border-radius:10px;padding:12px;background:#fff}
+.counter b{font-size:1.7rem;display:block;font-variant-numeric:tabular-nums}
+.counter span{color:var(--muted);font-size:.88rem}
+#status{font-size:1.12rem;font-weight:650;border-left:6px solid var(--forest);
+  padding:10px 16px;background:#f1ead9;border-radius:0 10px 10px 0}
+#status.bad{border-color:var(--bad);background:#fef2f2}
+#status.good{border-color:var(--good);background:#f0fdf4}
+#catastrophe{border:2px solid var(--bad);background:#fef2f2;color:#7f1d1d;
+  border-radius:var(--radius);padding:14px 18px;font-weight:700;margin:20px 0}
+#catastrophe[hidden]{display:none}
+.log{margin:0;padding-left:1.3em}
+.log li{margin:.35em 0}
+kbd{background:#fff;border:1px solid var(--muted);border-bottom-width:3px;border-radius:6px;
+  padding:0 6px;font:600 .85em ui-monospace,monospace}
+footer{color:var(--muted);font-size:.92rem;border-top:1px solid var(--line);padding-top:16px}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+  .win.open{transform:none}
+}
+</style>
+</head>
+<body>
+<div id="loading" role="status" aria-label="Loading simulation">
+  <div><div class="spinner" aria-hidden="true"></div><p>Building the hash chain…</p></div>
+</div>
+
+<main id="app" hidden>
+  <p class="eyebrow">ChronoKey Protocol · Slice C demo</p>
+  <h1>Keys that only exist<br>inside their window.</h1>
+  <p class="banner">RESEARCH TOY — do not use in production.
+    <small>This is a labelled in-browser simulation. The “hash” below is a tiny
+    illustrative function, the keys are fake, and nothing here is audited
+    cryptography. No real secrets, ever. It mirrors the qualitative rules in
+    <code>CONTRACT.md</code>: a hash chain <code>K<sub>i</sub> = H(K<sub>i+1</sub>)</code>
+    with published commitment <code>K<sub>0</sub></code>, revealed one window at a time.</small></p>
+
+  <div id="catastrophe" hidden role="alert"></div>
+
+  <section class="card" aria-labelledby="tl-h">
+    <h2 id="tl-h">1 · Key windows on a timeline</h2>
+    <p>Eight windows, ten simulated minutes each. A window’s key is revealed
+    only when that window opens; before that, nobody can derive it from the
+    commitment (preimage resistance), and after it closes an honest verifier
+    rejects it as expired.</p>
+    <div class="timeline">
+      <div class="now" id="nowMarker">now</div>
+      <div class="track" id="track" role="list" aria-label="Eight key windows"></div>
+    </div>
+    <p class="legend">Amber outline = the window the sealed message belongs to.
+    The marker is true time; the clock-skew slider moves only what the
+    <em>verifier believes</em> the time is.</p>
+    <p id="status" aria-live="polite"></p>
+  </section>
+
+  <section class="card" aria-labelledby="ctl-h">
+    <h2 id="ctl-h">2 · Drive time, skew the clock, attack</h2>
+    <div class="controls">
+      <div>
+        <label for="time">True time <output id="timeOut"></output></label>
+        <input type="range" id="time" min="0" max="80" step="1" value="12">
+      </div>
+      <div>
+        <label for="skew">Verifier clock skew <output id="skewOut"></output></label>
+        <input type="range" id="skew" min="-30" max="30" step="5" value="0">
+      </div>
+      <div>
+        <label for="target">Sealed message belongs to</label>
+        <select id="target">
+          <option value="2">Window 2 (10–20 min)</option>
+          <option value="3">Window 3 (20–30 min)</option>
+          <option value="4">Window 4 (30–40 min)</option>
+          <option value="5" selected>Window 5 (40–50 min)</option>
+          <option value="6">Window 6 (50–60 min)</option>
+          <option value="7">Window 7 (60–70 min)</option>
+        </select>
+      </div>
+      <div>
+        <button type="button" id="play" class="secondary" aria-pressed="false">▶ Play time</button>
+        <button type="button" id="reset" class="secondary">Reset</button>
+      </div>
+      <div>
+        <button type="button" id="attack" class="attack">⚔ Attempt to open the sealed message</button>
+      </div>
+      <div>
+        <label class="toggle" for="escrow">
+          <input type="checkbox" id="escrow">
+          <span>Escrow leak
+            <small>The escrow holder who could encrypt to future windows leaks
+            every unrevealed key. Watch what that costs.</small></span>
+        </label>
+      </div>
+    </div>
+    <p class="legend">Keyboard: <kbd>←</kbd>/<kbd>→</kbd> step time,
+    <kbd>P</kbd> play/pause, <kbd>A</kbd> attempt open, <kbd>E</kbd> escrow leak,
+    <kbd>R</kbd> reset. All controls are reachable with <kbd>Tab</kbd>.</p>
+  </section>
+
+  <section class="card" aria-labelledby="chain-h">
+    <h2 id="chain-h">3 · Hash-chain reveal</h2>
+    <p>The chain is built backwards from a secret tail:
+    <code>K<sub>0</sub> = H(K<sub>1</sub>)</code>, <code>K<sub>1</sub> = H(K<sub>2</sub>)</code>, …
+    Only <code>K<sub>0</sub></code> is published up front. Revealing
+    <code>K<sub>i</sub></code> in window <em>i</em> lets anyone hash forward to
+    <code>K<sub>0</sub></code> and verify it — but not run the hash backwards to
+    future key <code>K<sub>i+1</sub></code>.</p>
+    <div class="chain" id="chain" aria-label="Hash chain keys K0 to K8"></div>
+    <p class="verify" id="verify" aria-live="polite"></p>
+    <p class="legend">Honest limit, shown not hidden: once a later key is
+    revealed, hashing it forward re-derives earlier keys. So “expiry” after a
+    window is enforced by honest verifiers rejecting the key and by deleting
+    ciphertext — it is not magic that un-reveals a key to an offline attacker
+    who kept both. And encrypting <em>to</em> a future window needs the chain
+    holder, an escrow, or a time-lock puzzle, because the future key is
+    exactly what nobody may know early.</p>
+  </section>
+
+  <section class="card" aria-labelledby="count-h">
+    <h2 id="count-h">4 · Counters, in words</h2>
+    <div class="counters" id="counters"></div>
+    <h2 style="margin-top:22px">Attempt log</h2>
+    <ol class="log" id="log"><li>No attempts yet. Try attacking before the target window opens.</li></ol>
+  </section>
+
+  <footer>
+    <p>ChronoKey Protocol — research toy, in-browser simulation only, zero
+    external resources. Rules mirror <code>CONTRACT.md</code> qualitatively;
+    the core simulation, spec, threat model and benchmarks live in the
+    repository slices A and B.</p>
+  </footer>
+</main>
+
+<noscript><p style="padding:20px">This labelled simulation needs JavaScript.
+ChronoKey is a research toy: keys valid only in time windows, revealed from a
+hash chain one window at a time.</p></noscript>
+
+<script>
+"use strict";
+/* Toy illustrative hash (FNV-1a style) — NOT cryptography. */
+function H(s){
+  let h1=0x811c9dc5, h2=0x01000193;
+  for(let r=0;r<3;r++) for(let i=0;i<s.length;i++){
+    h1=Math.imul(h1^s.charCodeAt(i),0x01000193)>>>0;
+    h2=Math.imul(h2+(h1&0xffff),0x85ebca6b)>>>0;
+  }
+  return (h1.toString(16).padStart(8,"0")+h2.toString(16).padStart(8,"0"));
+}
+/* Chain built backwards from a fake secret tail K8. */
+const KEYS=[]; KEYS[8]=H("fake-secret-tail-never-real");
+for(let i=7;i>=0;i--) KEYS[i]=H(KEYS[i+1]);
+
+const WIN=10, N=8;
+const $=id=>document.getElementById(id);
+const state={t:12,skew:0,target:5,escrow:false,playing:false,timer:null,
+  attempts:0,earlyFail:0,onTime:0,expired:0,skewReject:0,leakOpen:0};
+const reduced=matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+const track=$("track"), chain=$("chain");
+for(let i=1;i<=N;i++){
+  const d=document.createElement("div");
+  d.className="win"; d.id="win"+i; d.setAttribute("role","listitem");
+  d.innerHTML="<b>Window "+i+"</b><span>"+((i-1)*WIN)+"–"+(i*WIN)+" min</span>"+
+              "<span class='state'></span><span class='note'></span>";
+  track.appendChild(d);
+}
+for(let i=0;i<=N;i++){
+  if(i>0){const a=document.createElement("span");a.className="arrow";
+    a.textContent="◀ H";a.setAttribute("aria-hidden","true");chain.appendChild(a);}
+  const d=document.createElement("div");
+  d.className="key"; d.id="key"+i;
+  d.innerHTML="<span class='tag'></span><b>K<sub>"+i+"</sub></b><code></code>";
+  chain.appendChild(d);
+}
+
+const winAt=t=>Math.min(N,Math.max(0,Math.floor(t/WIN)+ (t>=N*WIN?0:1)));
+function phase(t,target){
+  if(t<(target-1)*WIN) return "before";
+  if(t<target*WIN) return "in";
+  return "after";
+}
+function render(){
+  const cur=state.t>=N*WIN?N+1:winAt(state.t);
+  const believed=state.t+state.skew;
+  const believedWin=believed<0?0:winAt(Math.min(believed,N*WIN));
+  for(let i=1;i<=N;i++){
+    const el=$("win"+i), st=el.querySelector(".state"), note=el.querySelector(".note");
+    el.className="win"+(i===state.target?" target":"");
+    if(state.escrow && i>=cur && cur<=N){el.classList.add("leaked");st.textContent="leaked";note.textContent="key known early";}
+    else if(i===cur){el.classList.add("open");st.textContent="open now";note.textContent="K"+i+" revealed";}
+    else if(i<cur){el.classList.add("closed");st.textContent="closed";note.textContent="expired";}
+    else{st.textContent="sealed";note.textContent="key unknown";}
+    el.setAttribute("aria-label","Window "+i+", "+st.textContent+(i===state.target?", target window":""));
+  }
+  $("nowMarker").style.left=(state.t/(N*WIN)*100)+"%";
+  $("nowMarker").textContent="now · "+state.t+" min";
+  for(let i=0;i<=N;i++){
+    const el=$("key"+i), tag=el.querySelector(".tag"), code=el.querySelector("code");
+    el.className="key";
+    if(i===0){el.classList.add("commit");tag.textContent="published commitment";code.textContent=KEYS[0];}
+    else if(state.escrow && i>=cur){el.classList.add("leaked");tag.textContent="leaked early";code.textContent=KEYS[i];}
+    else if(i===cur){el.classList.add("current");tag.textContent="revealed now";code.textContent=KEYS[i];}
+    else if(i<cur){el.classList.add("revealed");tag.textContent="already revealed";code.textContent=KEYS[i];}
+    else{tag.textContent="not yet known";code.textContent="????????????????";}
+  }
+  /* Verify current key hashes forward to K0. */
+  if(cur>=1&&cur<=N){
+    let v=KEYS[cur]; for(let i=cur;i>0;i--) v=H(v);
+    $("verify").textContent="Verify K"+cur+": hashing it forward "+cur+
+      (cur===1?" time":" times")+" gives "+v+" — "+
+      (v===KEYS[0]?"exactly the published commitment K0 ✓. Anyone can check; nobody can run it backwards to K"+(cur+1)+"."
+                  :"MISMATCH (this should never happen).");
+  }else{
+    $("verify").textContent="All windows have closed. Every key is revealed, "+
+      "so every earlier key can be re-derived by hashing forward — expiry now "+
+      "rests entirely on verifiers rejecting old keys and ciphertext being deleted.";
+  }
+  $("timeOut").textContent="= "+state.t+" min (window "+(cur>N?"— all closed":cur)+")";
+  $("skewOut").textContent="= "+(state.skew>0?"+":"")+state.skew+" min (verifier believes "+
+    believed+" min, window "+(believedWin===0?"none yet":believedWin)+")";
+  const ph=phase(state.t,state.target);
+  const status=$("status");
+  status.className=state.escrow?"bad":"";
+  status.textContent=state.escrow
+    ? "Catastrophe: the escrow leak exposed every unrevealed key, so the sealed message for window "+state.target+" can be opened right now, at "+state.t+" minutes, long before its window. Time-window keys are only as honest as whoever holds the future keys."
+    : ph==="before"
+    ? "It is "+state.t+" minutes. The sealed message belongs to window "+state.target+" ("+((state.target-1)*WIN)+"–"+(state.target*WIN)+" min), which has not opened: K"+state.target+" has not been revealed and cannot be derived from K0. An early attack should fail."
+    : ph==="in"
+    ? "It is "+state.t+" minutes, inside window "+state.target+". K"+state.target+" is revealed and verifiable against K0, so the sealed message can be opened now — by its intended reader and, honestly, by anyone watching. That is the design."
+    : "It is "+state.t+" minutes. Window "+state.target+" has closed, so an honest verifier rejects K"+state.target+" as expired. The key itself is public by now; expiry is a verifier-and-deletion promise, not un-revealing.";
+  const cat=$("catastrophe");
+  cat.hidden=!state.escrow;
+  if(state.escrow) cat.textContent="☠ ESCROW LEAK: all future keys are out. "+
+    "Every remaining window is open early, early-attack protection is gone, "+
+    "and there is no rotation that un-leaks them — the chain must be abandoned.";
+  const revealed=Math.min(cur,N);
+  const counters=[
+    [state.attempts,"open attempts made"],
+    [state.earlyFail,"early attacks that failed (key not yet revealed)"],
+    [state.onTime,"on-time opens inside the window"],
+    [state.expired,"attempts rejected as expired after the window"],
+    [state.skewReject,"on-time attempts a skewed verifier wrongly rejected"],
+    [state.leakOpen,"early opens made possible by the escrow leak"],
+    [revealed+" of "+N,"window keys revealed so far"],
+    [state.escrow?"none":Math.max(0,N-cur)+" of "+N,"future keys still unknown to everyone"]
+  ];
+  $("counters").innerHTML=counters.map(c=>
+    "<div class='counter'><b>"+c[0]+"</b><span>"+c[1]+"</span></div>").join("");
+}
+function log(msg){
+  const ol=$("log");
+  if(state.attempts===1) ol.innerHTML="";
+  const li=document.createElement("li"); li.textContent=msg; ol.prepend(li);
+}
+function attack(){
+  state.attempts++;
+  const ph=phase(state.t,state.target), believed=state.t+state.skew,
+        bph=phase(believed,state.target), status=$("status");
+  let msg;
+  if(state.escrow && ph==="before"){
+    state.leakOpen++;
+    msg="Attempt at "+state.t+" min: OPENED EARLY using the leaked K"+state.target+
+        ". The mathematics held; the escrow holder did not.";
+    status.className="bad";
+  }else if(ph==="before"){
+    state.earlyFail++;
+    msg="Attempt at "+state.t+" min: FAILED. K"+state.target+" is not revealed yet"+
+        (bph==="in"?" — even though the skewed verifier believes window "+state.target+
+          " is open, belief cannot conjure a preimage of K"+(state.target-1)+"."
+          :" and cannot be derived from the published K0 (preimage resistance).");
+  }else if(ph==="in" && bph!=="in"){
+    state.skewReject++;
+    msg="Attempt at "+state.t+" min: REJECTED by the skewed verifier, which believes "+
+        "it is "+believed+" min ("+(bph==="before"?"window not open yet":"window already expired")+
+        "). The key is valid; trusted time is the weak point.";
+  }else if(ph==="in"){
+    state.onTime++;
+    msg="Attempt at "+state.t+" min: OPENED on time. K"+state.target+
+        " hashes forward to K0, so the reveal is genuine.";
+    status.className="good";
+  }else{
+    state.expired++;
+    msg="Attempt at "+state.t+" min: REJECTED AS EXPIRED. Window "+state.target+
+        " closed at "+(state.target*WIN)+" min; an honest verifier refuses K"+state.target+
+        " now (while admitting the key itself is public).";
+  }
+  render(); log(msg);
+  if(!state.escrow && ph==="in" && bph==="in") status.className="good";
+  if(state.escrow && ph==="before") status.className="bad";
+}
+function setPlaying(on){
+  state.playing=on;
+  $("play").textContent=on?"⏸ Pause time":"▶ Play time";
+  $("play").setAttribute("aria-pressed",String(on));
+  clearInterval(state.timer);
+  if(on) state.timer=setInterval(()=>{
+    if(state.t>=N*WIN){setPlaying(false);return;}
+    state.t++; $("time").value=state.t; render();
+  },reduced?600:350);
+}
+$("time").addEventListener("input",e=>{state.t=+e.target.value;render();});
+$("skew").addEventListener("input",e=>{state.skew=+e.target.value;render();});
+$("target").addEventListener("change",e=>{state.target=+e.target.value;render();});
+$("escrow").addEventListener("change",e=>{state.escrow=e.target.checked;render();});
+$("attack").addEventListener("click",attack);
+$("play").addEventListener("click",()=>setPlaying(!state.playing));
+$("reset").addEventListener("click",reset);
+function reset(){
+  Object.assign(state,{t:12,skew:0,target:5,escrow:false,attempts:0,earlyFail:0,
+    onTime:0,expired:0,skewReject:0,leakOpen:0});
+  setPlaying(false);
+  $("time").value=12;$("skew").value=0;$("target").value="5";$("escrow").checked=false;
+  $("log").innerHTML="<li>No attempts yet. Try attacking before the target window opens.</li>";
+  render();
+}
+document.addEventListener("keydown",e=>{
+  if(e.target.matches("input,select,textarea")&&e.key!=="Escape") return;
+  const k=e.key.toLowerCase();
+  if(e.key==="ArrowRight"){state.t=Math.min(N*WIN,state.t+1);}
+  else if(e.key==="ArrowLeft"){state.t=Math.max(0,state.t-1);}
+  else if(k==="p"){setPlaying(!state.playing);return;}
+  else if(k==="a"){attack();return;}
+  else if(k==="e"){state.escrow=!state.escrow;$("escrow").checked=state.escrow;}
+  else if(k==="r"){reset();return;}
+  else return;
+  e.preventDefault(); $("time").value=state.t; render();
+});
+render();
+/* Loading state: brief, and skipped entirely under reduced motion. */
+setTimeout(()=>{
+  $("loading").hidden=true; $("app").hidden=false;
+},reduced?0:450);
+</script>
+</body>
+</html>
