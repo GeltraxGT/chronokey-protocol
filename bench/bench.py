@@ -122,11 +122,21 @@ def _is_number(value):
     )
 
 
+def _flat(result):
+    """Core nests metrics under result['metrics']; flatten for bench use."""
+    flat = dict(result)
+    nested = result.get("metrics")
+    if isinstance(nested, dict):
+        for key, value in nested.items():
+            flat.setdefault(key, value)
+    return flat
+
+
 def numeric_metrics(result):
     """Numeric fields of a result dict, excluding identity fields."""
     return {
         key: value
-        for key, value in result.items()
+        for key, value in _flat(result).items()
         if key not in ("policy", "scenario", "seed") and _is_number(value)
     }
 
@@ -156,6 +166,7 @@ def validate_result(result, policy, scenario, seed):
                 "%s reported %s=%r, expected %r"
                 % (where, field, result[field], expected)
             )
+    result = _flat(result)
     recognised = [k for k in RECOGNISED_METRICS if k in result]
     if not recognised:
         raise BenchError(
